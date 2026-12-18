@@ -8,33 +8,45 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Mesin analisa v2 — 80% teknikal (struktur pasar XAU), 20% fundamental.
+ * Mesin analisa v3 — 90% teknikal, 10% berita. Tidak memakai DXY / korelasi dolar / order book.
  *
- * Teknikal (80):
- *   30  Struktur H1 + H4 (Higher High/Higher Low vs Lower High/Lower Low, break of structure)
- *   20  Kualitas level kunci H1 (swing teruji, high/low hari sebelumnya, angka bulat)
- *   20  Trigger entry M5 (pinbar / engulfing / Stochastic 5,3,3 menyilang)
+ * Teknikal (90):
+ *   30  Struktur & tren: struktur H1 (12) + struktur H4 (8) + posisi EMA 20/50 H1 (10)
+ *   20  Kualitas level kunci (swing H1/H4 teruji, high/low kemarin, angka bulat)
+ *   20  Trigger entry M5 (pinbar / engulfing 12, Stochastic 5,3,3 menyilang 8)
+ *   10  Kondisi pasar: sesi aktif (6) + volatilitas normal (4)
  *   10  Manajemen risiko (R:R)
- * Fundamental (20):
- *   10  Kalender berita (sinyal diblokir ±30 menit dari berita besar)
- *   10  Arah dolar H1 (nilai tambah, bukan pembatal)
+ * Berita (10):
+ *   10  Penuh bila tidak ada berita besar USD dekat. Mulai 60 menit menjelang rilis nilainya turun
+ *       sampai 0 saat rilis, lalu pulih dalam 30 menit sesudahnya. Efek maksimal hanya 10 poin.
+ *
+ * Sinyal yang melawan struktur H1 dibatasi skornya maksimal 60 (di bawah batas notifikasi bawaan 70).
  */
 public class StructureAnalyzer {
 
+    public static final int NEWS_BEFORE_SEC = 3600; // mulai berpengaruh 60 menit sebelum rilis
+    public static final int NEWS_AFTER_SEC = 1800;  // pulih penuh 30 menit sesudah rilis
+    public static final int STALE_SEC = 1500;       // data lebih tua dari 25 menit = pasar tutup / data macet
+
     public static class Level {
-        public double price; public int touches; public boolean pdh, pdl, round;
+        public double price; public int touches; public boolean pdh, pdl, round, round100, h4;
         Level(double p) { price = p; touches = 1; }
-        public int strength() { return touches + (pdh || pdl ? 1 : 0) + (round ? 1 : 0); }
+        public int strength() {
+            return touches + (pdh || pdl ? 1 : 0) + (round ? 1 : 0) + (round100 ? 1 : 0) + (h4 ? 1 : 0);
+        }
     }
 
     public static class Signal {
         public String side, kind;
         public double entry, sl, tp1, tp2, rr;
-        public int score, sStructure, sLevel, sTrigger, sRisk, sNews, sDollar;
+        public int score, sStructure, sLevel, sTrigger, sMarket, sRisk, sNews;
         public List<String> reasons = new ArrayList<>();
+
+        public int technical() { return sStructure + sLevel + sTrigger + sMarket + sRisk; }
 
         public String title() {
             if ("SIAP".equals(kind)) return String.format(Locale.US, "SIAP-SIAP %s XAUUSD dekat %.1f", side, entry);
+            if ("MOMENTUM".equals(kind)) return String.format(Locale.US, "MOMENTUM %s XAUUSD @ %.1f (skor %d)", side, entry, score);
             return String.format(Locale.US, "%s XAUUSD @ %.1f (skor %d)", side, entry, score);
         }
 
@@ -45,17 +57,21 @@ public class StructureAnalyzer {
             else
                 b.append(String.format(Locale.US, "Entry %.1f | SL %.1f | TP1 %.1f | TP2 %.1f | R:R 1:%.1f", entry, sl, tp1, tp2, rr));
             if (!"SIAP".equals(kind))
-                b.append(String.format(Locale.US, "\nTeknikal %d/80 (struktur %d, level %d, trigger %d, risiko %d) • Fundamental %d/20",
-                        sStructure + sLevel + sTrigger + sRisk, sStructure, sLevel, sTrigger, sRisk, sNews + sDollar));
+                b.append(String.format(Locale.US,
+                        "\nTeknikal %d/90 (struktur %d, level %d, trigger %d, pasar %d, risiko %d) • Berita %d/10",
+                        technical(), sStructure, sLevel, sTrigger, sMarket, sRisk, sNews));
             for (String r : reasons) b.append("\n• ").append(r);
             return b.toString();
         }
     }
 
     public static class Result {
-        public double price, atrH1, stochK, stochD;
-        public int trendH1, trendH4, dollarDir;
-        public boolean newsBlock;
+        public double price, atrH1, stochK, stochD, volRatio = 1;
+        public int trendH1, trendH4, trendEma;
+        public boolean stale, activeSession;
+        public int dataAgeMin;
+        public int newsPoints = 10;     // 0..10, 10 = tidak ada berita yang mengganggu
+        public boolean newsNear;
         public String newsNote = "";
         public Level support, resistance;
         public double lastSwingHigh = Double.NaN, lastSwingLow = Double.NaN;
@@ -64,25 +80,29 @@ public class StructureAnalyzer {
 
         public static String trendName(int t) { return t > 0 ? "NAIK (HH/HL)" : t < 0 ? "TURUN (LH/LL)" : "SIDEWAYS"; }
 
+        static String emaName(int t) { return t > 0 ? "NAIK" : t < 0 ? "TURUN" : "campur"; }
+
         public String summary() {
             StringBuilder b = new StringBuilder();
             b.append(String.format(Locale.US, "Harga: %.2f\n", price));
             b.append("Struktur H4: ").append(trendName(trendH4)).append("\n");
             b.append("Struktur H1: ").append(trendName(trendH1)).append("\n");
+            b.append("EMA 20/50 H1: ").append(emaName(trendEma)).append("\n");
             if (!Double.isNaN(lastSwingHigh))
                 b.append(String.format(Locale.US, "Swing H1: high %.1f / low %.1f\n", lastSwingHigh, lastSwingLow));
             b.append("Resisten: ").append(lv(resistance)).append("\n");
             b.append("Support : ").append(lv(support)).append("\n");
             b.append(String.format(Locale.US, "Stoch 5m: %.0f / %.0f   ATR H1: %.1f\n", stochK, stochD, atrH1));
-            b.append("Dolar H1: ").append(dollarDir > 0 ? "menguat" : dollarDir < 0 ? "melemah" : "netral").append(" (bobot kecil)\n");
-            if (newsBlock) b.append("⛔ ").append(newsNote).append("\n");
+            b.append(String.format(Locale.US, "Pasar: %s, volatilitas M5 %.1fx normal\n",
+                    activeSession ? "sesi aktif" : "sesi sepi", volRatio));
+            if (newsNear) b.append("📰 ").append(newsNote).append(" (efek berita ").append(10 - newsPoints).append("/10)\n");
             if (!note.isEmpty()) b.append(note).append("\n");
             return b.toString();
         }
 
         static String lv(Level l) {
             if (l == null) return "-";
-            String tag = l.pdh ? " PDH" : l.pdl ? " PDL" : "";
+            String tag = l.pdh ? " PDH" : l.pdl ? " PDL" : l.round100 ? " angka bulat" : "";
             return String.format(Locale.US, "%.1f (kekuatan %d%s)", l.price, l.strength(), tag);
         }
     }
@@ -137,19 +157,38 @@ public class StructureAnalyzer {
 
     static double[] stoch(List<Candle> k) { return Analyzer.stoch(k, 5, 3, 3); }
 
+    /**
+     * Efek berita: 10 poin penuh bila tidak ada berita dekat. Turun linear dari 60 menit sebelum rilis
+     * sampai 0 saat rilis, lalu naik linear kembali ke 10 dalam 30 menit sesudahnya.
+     * @return {poin 0..10, selisih detik ke berita terdekat (negatif = sudah rilis)}; poin 10 bila tidak ada berita dekat
+     */
+    static double[] newsEffect(long nowSec, long[] newsTimes) {
+        double pts = 10, nearest = Double.NaN;
+        if (newsTimes == null) return new double[]{10, Double.NaN};
+        for (long nt : newsTimes) {
+            double d = nt - nowSec; // >0 : belum rilis
+            double p;
+            if (d >= 0 && d <= NEWS_BEFORE_SEC) p = 10.0 * d / NEWS_BEFORE_SEC;
+            else if (d < 0 && d >= -NEWS_AFTER_SEC) p = 10.0 * (-d) / NEWS_AFTER_SEC;
+            else continue;
+            if (p < pts) { pts = p; nearest = d; }
+        }
+        return new double[]{pts, nearest};
+    }
+
     // ---------------- analisa ----------------
     /**
      * @param m5        candle XAUUSD 5m yang sudah close (lama -> baru), idealnya >= 1500 candle (±5 hari)
-     * @param dollar15  candle 15m DXY atau EURUSD (boleh null)
-     * @param invertD   true jika dollar15 adalah EURUSD
-     * @param newsTimes waktu berita besar (epoch detik), boleh null
+     * @param newsTimes waktu berita besar USD (epoch detik), boleh null
+     * @param nowSec    waktu sekarang (epoch detik)
      */
-    public static Result analyze(List<Candle> m5, List<Candle> dollar15, boolean invertD, long[] newsTimes) {
+    public static Result analyze(List<Candle> m5, long[] newsTimes, long nowSec) {
         Result r = new Result();
         if (m5 == null || m5.size() < 300) { r.note = "Data harga belum cukup (butuh ±1 hari data 5m)."; return r; }
         Candle last = m5.get(m5.size() - 1), prev = m5.get(m5.size() - 2);
-        long now = last.t + 300;
         r.price = last.c;
+        r.dataAgeMin = (int) Math.max(0, (nowSec - (last.t + 300)) / 60);
+        r.stale = nowSec - (last.t + 300) > STALE_SEC;
 
         List<Candle> h1 = Analyzer.aggregate(m5, 3600);
         List<Candle> h4 = Analyzer.aggregate(m5, 14400);
@@ -159,28 +198,27 @@ public class StructureAnalyzer {
         r.trendH1 = trend(h1, 2, 72, lastSw);
         r.lastSwingHigh = lastSw[0]; r.lastSwingLow = lastSw[1];
         r.trendH4 = h4.size() >= 12 ? trend(h4, 2, 40, null) : 0;
+        if (h1.size() >= 55) {
+            double e20 = Analyzer.ema(h1, 20, 0), e50 = Analyzer.ema(h1, 50, 0);
+            r.trendEma = (e20 > e50 && last.c > e50) ? 1 : (e20 < e50 && last.c < e50) ? -1 : 0;
+        }
         double[] st = stoch(m5);
         r.stochK = st[2]; r.stochD = st[3];
 
-        // ---- fundamental: dolar H1 (dari data 15m)
-        if (dollar15 != null && dollar15.size() >= 30) {
-            List<Candle> dh = Analyzer.aggregate(dollar15, 3600);
-            if (dh.size() >= 8) {
-                double now1 = Analyzer.ema(dh, 4, 0), before = Analyzer.ema(dh, 4, 2);
-                double a = atr(dh, 10);
-                int dir = 0;
-                if (Math.abs(now1 - before) > a * 0.2) dir = now1 > before ? 1 : -1;
-                r.dollarDir = invertD ? -dir : dir;
-            }
-        }
-        // ---- fundamental: kalender berita
-        if (newsTimes != null) {
-            for (long nt : newsTimes) {
-                if (now >= nt - 1800 && now <= nt + 1800) {
-                    r.newsBlock = true;
-                    r.newsNote = "Jeda berita besar (±30 menit) — tidak ada sinyal entry";
-                }
-            }
+        // ---- kondisi pasar: sesi + volatilitas
+        int hourUtc = (int) ((nowSec % 86400) / 3600);
+        r.activeSession = hourUtc >= 7 && hourUtc < 21; // London + New York
+        double atr5 = atr(m5, 14), atr5Day = atr(m5, 288);
+        r.volRatio = atr5Day > 0 ? atr5 / atr5Day : 1;
+
+        // ---- berita (10%)
+        double[] ne = newsEffect(nowSec, newsTimes);
+        r.newsPoints = (int) Math.round(ne[0]);
+        r.newsNear = r.newsPoints < 10;
+        if (r.newsNear) {
+            long mnt = Math.round(Math.abs(ne[1]) / 60.0);
+            r.newsNote = ne[1] >= 0 ? "Berita besar USD " + mnt + " menit lagi — volatilitas bisa melonjak"
+                    : "Berita besar USD rilis " + mnt + " menit lalu — pasar belum tenang";
         }
 
         // ---- level kunci
@@ -189,22 +227,40 @@ public class StructureAnalyzer {
         List<double[]>[] sw = swings(h1, 2, 120);
         for (double[] s : sw[0]) addLevel(levels, s[0], tol);
         for (double[] s : sw[1]) addLevel(levels, s[0], tol);
+        // swing H4 = level lebih kuat
+        if (h4.size() >= 8) {
+            List<double[]>[] s4 = swings(h4, 2, 40);
+            for (double[] s : s4[0]) addLevel(levels, s[0], tol).h4 = true;
+            for (double[] s : s4[1]) addLevel(levels, s[0], tol).h4 = true;
+        }
         // high/low hari sebelumnya (hari UTC)
-        long dayStart = (now / 86400) * 86400;
+        long dayStart = (nowSec / 86400) * 86400;
         double pdh = -1e9, pdl = 1e9;
         for (Candle c : h1) if (c.t >= dayStart - 86400 && c.t < dayStart) { pdh = Math.max(pdh, c.h); pdl = Math.min(pdl, c.l); }
         if (pdh > 0) { Level L = addLevel(levels, pdh, tol); L.pdh = true; }
         if (pdl < 1e8) { Level L = addLevel(levels, pdl, tol); L.pdl = true; }
-        // angka bulat (kelipatan 50) dekat harga
-        for (double rn = Math.floor((r.price - 150) / 50) * 50; rn <= r.price + 150; rn += 50) {
-            for (Level L : levels) if (Math.abs(L.price - rn) <= tol) L.round = true;
+        // angka bulat: kelipatan 50 menandai level yang ada; kelipatan 100 juga dibuat sebagai level
+        // sendiri (penting saat harga di area tertinggi/terendah baru dan tidak ada swing lama di atas/bawah)
+        double base = Math.floor((r.price - 250) / 50) * 50;
+        for (double rn = base; rn <= r.price + 250; rn += 50) {
+            boolean hundred = Math.round(rn) % 100 == 0;
+            boolean found = false;
+            for (Level L : levels) if (Math.abs(L.price - rn) <= tol) {
+                L.round = true; if (hundred) L.round100 = true; found = true;
+            }
+            if (!found && hundred) {
+                Level n = new Level(rn); n.touches = 0; n.round = true; n.round100 = true; levels.add(n);
+            }
         }
         Collections.sort(levels, (a, b) -> Double.compare(a.price, b.price));
         for (Level L : levels) {
             if (L.price < r.price && (r.support == null || L.price > r.support.price)) r.support = L;
             if (L.price > r.price && (r.resistance == null || L.price < r.resistance.price)) r.resistance = L;
         }
-        if (r.newsBlock) return r;
+        if (r.stale) {
+            r.note = "⏸ Data harga tidak update " + r.dataAgeMin + " menit (pasar tutup / akhir pekan). Tidak ada sinyal.";
+            return r;
+        }
 
         // ---- trigger M5
         double body = Math.abs(last.c - last.o), range = Math.max(0.01, last.h - last.l);
@@ -226,22 +282,59 @@ public class StructureAnalyzer {
                     && (pinBull || engBull || stUp)) {
                 double sl = Math.min(L.price, recentLow) - Math.max(4, atr * 0.5);
                 Level tpL = nextAbove(levels, last.c + Math.max(3, atr * 0.3), 2);
-                if (tpL != null) {
-                    Signal s = build("BUY", "PANTUL", last.c, sl, tpL.price - 1, nextAboveOr(levels, tpL, last.c, sl));
-                    s.reasons.add(String.format(Locale.US, "Retest level %.1f (kekuatan %d)", L.price, L.strength()));
-                    score(s, r, true, L, pinBull || engBull, stUp, pinBull ? "pinbar" : engBull ? "engulfing" : null);
-                    add(r, s);
-                }
+                double tp1, tp2; boolean byAtr = false;
+                if (tpL != null) { tp1 = tpL.price - 1; tp2 = nextAboveOr(levels, tpL, last.c, sl); }
+                else { double risk = last.c - sl; tp1 = last.c + risk * 1.6; tp2 = last.c + risk * 2.6; byAtr = true; }
+                Signal s = build("BUY", "PANTUL", last.c, sl, tp1, tp2);
+                s.reasons.add(String.format(Locale.US, "Retest level %.1f (kekuatan %d)", L.price, L.strength()));
+                if (byAtr) s.reasons.add("Tidak ada resisten di atas (harga di area tertinggi) — TP memakai kelipatan risiko");
+                score(s, r, true, L, pinBull || engBull, stUp, pinBull ? "pinbar" : engBull ? "engulfing" : null);
+                add(r, s);
             }
             // SELL: harga menyentuh zona level lalu close kembali di bawahnya
             if (recentHigh >= L.price - zone && recentHigh <= L.price + zone * 1.6 && last.c < L.price && L.price - last.c <= atr * 0.6
                     && (pinBear || engBear || stDn)) {
                 double sl = Math.max(L.price, recentHigh) + Math.max(4, atr * 0.5);
                 Level tpL = nextBelow(levels, last.c - Math.max(3, atr * 0.3), 2);
-                if (tpL != null) {
-                    Signal s = build("SELL", "PANTUL", last.c, sl, tpL.price + 1, nextBelowOr(levels, tpL, last.c, sl));
-                    s.reasons.add(String.format(Locale.US, "Retest level %.1f (kekuatan %d)", L.price, L.strength()));
-                    score(s, r, false, L, pinBear || engBear, stDn, pinBear ? "pinbar" : engBear ? "engulfing" : null);
+                double tp1, tp2; boolean byAtr = false;
+                if (tpL != null) { tp1 = tpL.price + 1; tp2 = nextBelowOr(levels, tpL, last.c, sl); }
+                else { double risk = sl - last.c; tp1 = last.c - risk * 1.6; tp2 = last.c - risk * 2.6; byAtr = true; }
+                Signal s = build("SELL", "PANTUL", last.c, sl, tp1, tp2);
+                s.reasons.add(String.format(Locale.US, "Retest level %.1f (kekuatan %d)", L.price, L.strength()));
+                if (byAtr) s.reasons.add("Tidak ada support di bawah (harga di area terendah) — TP memakai kelipatan risiko");
+                score(s, r, false, L, pinBear || engBear, stDn, pinBear ? "pinbar" : engBear ? "engulfing" : null);
+                add(r, s);
+            }
+        }
+        // ===== MOMENTUM: candle 5m impuls kuat menembus level kunci (tidak melawan struktur H1) =====
+        boolean impulse = body >= Math.max(3, atr5 * 1.3);
+        if (impulse && r.volRatio <= 3.5) {
+            boolean bullClose = last.c > last.o && last.c >= last.h - range * 0.25;
+            boolean bearClose = last.c < last.o && last.c <= last.l + range * 0.25;
+            for (Level L : levels) {
+                if (L.strength() < 2) continue;
+                if (bullClose && r.trendH1 >= 0 && prev.c <= L.price && last.c > L.price + 1 && last.c - L.price <= atr * 1.2) {
+                    double sl = L.price - Math.max(4, atr * 0.4);
+                    Level tpL = nextAbove(levels, last.c + Math.max(3, atr * 0.3), 2);
+                    double tp1, tp2;
+                    if (tpL != null) { tp1 = tpL.price - 1; tp2 = nextAboveOr(levels, tpL, last.c, sl); }
+                    else { double risk = last.c - sl; tp1 = last.c + risk * 1.6; tp2 = last.c + risk * 2.6; }
+                    Signal s = build("BUY", "MOMENTUM", last.c, sl, tp1, tp2);
+                    s.reasons.add(String.format(Locale.US, "Momentum naik: candle 5m impuls menembus %.1f (kekuatan %d)", L.price, L.strength()));
+                    s.reasons.add(String.format(Locale.US, "Jangan mengejar — lebih aman tunggu pullback ke %.1f", L.price));
+                    score(s, r, true, L, true, false, "impuls kuat");
+                    add(r, s);
+                }
+                if (bearClose && r.trendH1 <= 0 && prev.c >= L.price && last.c < L.price - 1 && L.price - last.c <= atr * 1.2) {
+                    double sl = L.price + Math.max(4, atr * 0.4);
+                    Level tpL = nextBelow(levels, last.c - Math.max(3, atr * 0.3), 2);
+                    double tp1, tp2;
+                    if (tpL != null) { tp1 = tpL.price + 1; tp2 = nextBelowOr(levels, tpL, last.c, sl); }
+                    else { double risk = sl - last.c; tp1 = last.c - risk * 1.6; tp2 = last.c - risk * 2.6; }
+                    Signal s = build("SELL", "MOMENTUM", last.c, sl, tp1, tp2);
+                    s.reasons.add(String.format(Locale.US, "Momentum turun: candle 5m impuls menembus %.1f (kekuatan %d)", L.price, L.strength()));
+                    s.reasons.add(String.format(Locale.US, "Jangan mengejar — lebih aman tunggu pullback ke %.1f", L.price));
+                    score(s, r, false, L, true, false, "impuls kuat");
                     add(r, s);
                 }
             }
@@ -263,12 +356,14 @@ public class StructureAnalyzer {
                         r.resistance != null ? r.resistance.price - 1 : r.support.price + atr, 0);
                 s.reasons.add("Struktur H1 " + Result.trendName(r.trendH1) + ", harga mendekati support kuat");
                 s.reasons.add("Tunggu candle 5m pantul (pinbar/engulfing) di level");
+                if (r.newsNear) s.reasons.add("📰 " + r.newsNote);
                 r.signals.add(s);
             } else if (r.trendH1 <= 0 && r.resistance != null && r.resistance.strength() >= 3 && r.resistance.price - r.price <= atr * 0.6 && r.resistance.price - r.price > zone) {
                 Signal s = build("SELL", "SIAP", r.resistance.price, r.resistance.price + Math.max(4, atr * 0.5),
                         r.support != null ? r.support.price + 1 : r.resistance.price - atr, 0);
                 s.reasons.add("Struktur H1 " + Result.trendName(r.trendH1) + ", harga mendekati resisten kuat");
                 s.reasons.add("Tunggu candle 5m ditolak (pinbar/engulfing) di level");
+                if (r.newsNear) s.reasons.add("📰 " + r.newsNote);
                 r.signals.add(s);
             }
         }
@@ -277,8 +372,8 @@ public class StructureAnalyzer {
 
     static Level addLevel(List<Level> lv, double p, double tol) {
         for (Level L : lv) if (Math.abs(L.price - p) <= tol) {
-            L.price = (L.price * L.touches + p) / (L.touches + 1);
-            L.touches++;
+            if (L.touches == 0) { L.price = p; L.touches = 1; } // level angka bulat buatan kini teruji harga nyata
+            else { L.price = (L.price * L.touches + p) / (L.touches + 1); L.touches++; }
             return L;
         }
         Level n = new Level(p);
@@ -321,32 +416,46 @@ public class StructureAnalyzer {
 
     static void score(Signal s, Result r, boolean buy, Level L, boolean candle, boolean stochX, String candleName) {
         int dir = buy ? 1 : -1;
-        // Struktur 30
+        // Struktur & tren 30
         int st = 0;
-        if (r.trendH1 == dir) { st += 20; s.reasons.add("Searah struktur H1 " + Result.trendName(r.trendH1)); }
-        else if (r.trendH1 == 0) { st += 8; s.reasons.add("Struktur H1 sideways (entry di ujung range)"); }
+        if (r.trendH1 == dir) { st += 12; s.reasons.add("Searah struktur H1 " + Result.trendName(r.trendH1)); }
+        else if (r.trendH1 == 0) { st += 5; s.reasons.add("Struktur H1 sideways (entry di ujung range)"); }
         else s.reasons.add("⚠ Melawan struktur H1 " + Result.trendName(r.trendH1));
-        if (r.trendH4 == dir) { st += 10; s.reasons.add("Searah struktur H4"); }
-        else if (r.trendH4 == 0) st += 4;
+        if (r.trendH4 == dir) { st += 8; s.reasons.add("Searah struktur H4"); }
+        else if (r.trendH4 == 0) st += 3;
+        if (r.trendEma == dir) { st += 10; s.reasons.add("Searah EMA 20/50 H1"); }
+        else if (r.trendEma == 0) st += 4;
+        else s.reasons.add("⚠ Melawan EMA 20/50 H1");
         s.sStructure = st;
         // Level 20
         int k = L.strength();
         s.sLevel = k >= 4 ? 20 : k == 3 ? 15 : k == 2 ? 10 : 4;
         if (L.pdh || L.pdl) s.reasons.add(L.pdh ? "Level = high hari sebelumnya" : "Level = low hari sebelumnya");
-        if (L.round) s.reasons.add("Level dekat angka bulat");
+        if (L.h4) s.reasons.add("Level juga swing H4");
+        if (L.round100) s.reasons.add("Level angka bulat (kelipatan 100)");
+        else if (L.round) s.reasons.add("Level dekat angka bulat");
         // Trigger 20
         int tg = 0;
         if (candle) { tg += 12; s.reasons.add("Candle 5m " + candleName + " di level"); }
         if (stochX) { tg += 8; s.reasons.add(buy ? "Stoch 5m menyilang naik dari bawah 30" : "Stoch 5m menyilang turun dari atas 70"); }
         s.sTrigger = tg;
+        // Kondisi pasar 10
+        int mk = r.activeSession ? 6 : 2;
+        if (!r.activeSession) s.reasons.add("Sesi sepi (di luar London/New York) — gerakan kurang bisa diandalkan");
+        if (r.volRatio > 2.0) { s.reasons.add(String.format(Locale.US, "⚠ Volatilitas M5 melonjak %.1fx normal", r.volRatio)); }
+        else if (r.volRatio < 0.6) { mk += 1; s.reasons.add("Pasar sangat sepi (volatilitas rendah)"); }
+        else mk += 4;
+        s.sMarket = mk;
         // Risiko 10
         s.sRisk = s.rr >= 2 ? 10 : s.rr >= 1.5 ? 6 : 0;
-        // Fundamental 20
-        s.sNews = r.newsBlock ? 0 : 10;
-        int want = buy ? -1 : 1;
-        s.sDollar = r.dollarDir == want ? 10 : r.dollarDir == 0 ? 5 : 0;
-        if (r.dollarDir == want) s.reasons.add(buy ? "Dolar H1 melemah (nilai tambah)" : "Dolar H1 menguat (nilai tambah)");
-        s.score = s.sStructure + s.sLevel + s.sTrigger + s.sRisk + s.sNews + s.sDollar;
+        // Berita 10
+        s.sNews = r.newsPoints;
+        if (r.newsNear) s.reasons.add("📰 " + r.newsNote);
+
+        int total = s.technical() + s.sNews;
+        // melawan struktur H1: dibatasi di bawah batas notifikasi bawaan
+        if (r.trendH1 == -dir && total > 60) total = 60;
+        s.score = total;
     }
 
     static void add(Result r, Signal s) {

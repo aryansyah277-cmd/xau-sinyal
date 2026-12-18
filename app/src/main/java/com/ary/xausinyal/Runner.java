@@ -27,8 +27,6 @@ public class Runner {
     public static final String CH_SERVICE = "layanan";
 
     // cache data antar siklus (hemat kuota API)
-    static List<Analyzer.Candle> cacheDollar;
-    static long dollarFetchedAt;
     static Analyzer.OrderBook cacheOb;
     static long obFetchedAt;
     public static volatile StructureAnalyzer.Result lastResult;
@@ -43,7 +41,7 @@ public class Runner {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager nm = c.getSystemService(NotificationManager.class);
             NotificationChannel s = new NotificationChannel(CH_SIGNAL, "Sinyal entry XAUUSD", NotificationManager.IMPORTANCE_HIGH);
-            s.setDescription("Notifikasi saat ada peluang entry BUY/SELL");
+            s.setDescription("Notifikasi saat ada peluang entry BUY/SELL dan momentum");
             s.enableVibration(true);
             nm.createNotificationChannel(s);
             NotificationChannel b = new NotificationChannel(CH_SERVICE, "Status pemantauan", NotificationManager.IMPORTANCE_LOW);
@@ -62,8 +60,6 @@ public class Runner {
         SharedPreferences p = prefs(ctx);
         String key = p.getString("apikey", "").trim();
         if (key.isEmpty()) return "Isi dulu API key Twelve Data.";
-        String dSym = p.getString("dollar", "EUR/USD").trim();
-        boolean invert = dSym.toUpperCase(Locale.US).contains("EUR") || dSym.toUpperCase(Locale.US).contains("GBP");
         double offset = parse(p.getString("offset", "0"), 0);
         int minScore = (int) parse(p.getString("minscore", "70"), 70);
         boolean useOb = p.getBoolean("useob2", false);
@@ -80,13 +76,6 @@ public class Runner {
             p.edit().putString("last_summary", wib(now) + " WIB\n" + m).apply();
             return m;
         }
-        if (forceAll || cacheDollar == null || now - dollarFetchedAt >= 840) {
-            try {
-                calls++;
-                cacheDollar = DataClient.candles(key, dSym, "15min", 200, 900, 0);
-                dollarFetchedAt = now;
-            } catch (Exception e) { err.append("Dolar: ").append(e.getMessage()).append("\n"); }
-        }
         if (useOb && (forceAll || cacheOb == null || now - obFetchedAt >= 1500)) {
             try {
                 cacheOb = DataClient.orderBook(offset);
@@ -94,7 +83,7 @@ public class Runner {
             } catch (Exception e) { err.append("Order book: ").append(e.getMessage()).append("\n"); }
         }
 
-        StructureAnalyzer.Result r = StructureAnalyzer.analyze(x5, cacheDollar, invert, newsTimes(p, now));
+        StructureAnalyzer.Result r = StructureAnalyzer.analyze(x5, newsTimes(p, now), now);
         lastResult = r;
         lastResultAt = now;
         lastError = err.toString();
@@ -116,7 +105,7 @@ public class Runner {
             out.append("\n\n▶ ").append(s.title()).append("\n").append(s.body());
             if (notify) maybeNotify(ctx, p, s, now);
         }
-        if (!any) out.append(r.newsBlock ? "\n\n⛔ Jeda berita: jangan entry dulu." : "\n\nBelum ada setup entry. Tunggu harga menguji level kunci searah struktur.");
+        if (!any) out.append(r.stale ? "\n\n⏸ Pasar tutup / data tidak update." : "\n\nBelum ada setup entry. Tunggu harga menguji level kunci searah struktur.");
         countCall(p, calls);
         out.append("\n\nKuota Twelve Data: ").append(p.getInt("calls_today", 0)).append(" / 800 panggilan hari ini");
         String summary = out.toString();
@@ -132,7 +121,7 @@ public class Runner {
 
     static void maybeNotify(Context ctx, SharedPreferences p, StructureAnalyzer.Signal s, long now) {
         String ck = "cool_" + s.side + "_" + s.kind;
-        long cool = "SIAP".equals(s.kind) ? 3600 : 2700;
+        long cool = "SIAP".equals(s.kind) ? 3600 : "MOMENTUM".equals(s.kind) ? 1200 : 2700;
         if (now - p.getLong(ck, 0) < cool) return;
         p.edit().putLong(ck, now).apply();
 
@@ -187,7 +176,10 @@ public class Runner {
                     c.set(Calendar.HOUR_OF_DAY, Integer.parseInt(hm[0]));
                     c.set(Calendar.MINUTE, hm.length > 1 ? Integer.parseInt(hm[1]) : 0);
                     c.set(Calendar.SECOND, 0); c.set(Calendar.MILLISECOND, 0);
-                    out.add(c.getTimeInMillis() / 1000);
+                    long ts = c.getTimeInMillis() / 1000;
+                    // pakai kemunculan jam itu yang paling dekat dengan sekarang (mis. 02:00 = dini hari berikutnya)
+                    if (ts < now - 43200) ts += 86400; else if (ts > now + 43200) ts -= 86400;
+                    out.add(ts);
                 } catch (Exception ignored) { }
             }
         }

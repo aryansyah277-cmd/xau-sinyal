@@ -31,7 +31,7 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     static final int BG = 0xFF0F1419, CARD = 0xFF1A2129, GOLD = 0xFFE8B84A, TXT = 0xFFE6E6E6, MUTED = 0xFF8A949E;
-    EditText apiKey, dollar, minScore, offset, news;
+    EditText apiKey, minScore, offset, news;
     LinearLayout home, settings;
     Button tabHome, tabSet;
     LinearLayout chatList;
@@ -63,7 +63,7 @@ public class MainActivity extends Activity {
         TextView tag = text("Trade What You See, Not What You Hope", 14, TXT, false);
         tag.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.ITALIC));
         root.addView(tag);
-        root.addView(text("Struktur pasar 80% • Fundamental 20%", 12, MUTED, false));
+        root.addView(text("Teknikal 90% • Berita 10%", 12, MUTED, false));
 
         // ---- tab
         LinearLayout tabs = new LinearLayout(this);
@@ -135,16 +135,13 @@ public class MainActivity extends Activity {
         c2.addView(label("API key Twelve Data (gratis di twelvedata.com)"));
         apiKey = secret(p.getString("apikey", ""));
         c2.addView(apiKey);
-        c2.addView(label("Simbol pembanding dolar (EUR/USD = kebalikan DXY)"));
-        dollar = edit(p.getString("dollar", "EUR/USD"), InputType.TYPE_CLASS_TEXT);
-        c2.addView(dollar);
         c2.addView(label("Skor minimal untuk notifikasi (50–100, saran 70)"));
         minScore = edit(p.getString("minscore", "70"), InputType.TYPE_CLASS_NUMBER);
         c2.addView(minScore);
         c2.addView(label("Selisih harga broker vs data (mis. 0.5 atau -0.3)"));
         offset = edit(p.getString("offset", "0"), InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL | InputType.TYPE_NUMBER_FLAG_SIGNED);
         c2.addView(offset);
-        c2.addView(label("Jam berita besar hari ini (WIB), mis. 20:30. NFP sudah otomatis"));
+        c2.addView(label("Jam berita besar USD (WIB), mis. 20:30. NFP sudah otomatis. Skor turun s.d. 10 poin menjelang rilis"));
         news = edit(p.getString("news", ""), InputType.TYPE_CLASS_TEXT);
         news.setHint("contoh: 20:30, 02:00");
         c2.addView(news);
@@ -181,7 +178,6 @@ public class MainActivity extends Activity {
     void save() {
         Runner.prefs(this).edit()
                 .putString("apikey", apiKey.getText().toString().trim())
-                .putString("dollar", dollar.getText().toString().trim().isEmpty() ? "EUR/USD" : dollar.getText().toString().trim())
                 .putString("minscore", minScore.getText().toString().trim())
                 .putString("offset", offset.getText().toString().trim())
                 .putString("news", news.getText().toString().trim())

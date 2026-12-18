@@ -2,12 +2,14 @@
 
 *Trade What You See, Not What You Hope*
 
-Aplikasi Android pemberi notifikasi peluang entry **XAUUSD** (emas) berdasarkan:
-1. Support & resisten (swing 15m)
-2. Korelasi dolar (EUR/USD sebagai kebalikan DXY)
-3. Order book FastBull (antrean order & posisi retail)
+Aplikasi Android pemberi notifikasi peluang entry **XAUUSD** (emas), **90% analisa teknikal + 10% efek berita**:
+1. Struktur pasar H4/H1 (HH/HL, LH/LL, break of structure) + EMA 20/50 H1
+2. Level kunci: swing H1/H4 teruji, high/low kemarin, angka bulat 50/100
+3. Trigger M5: pinbar, engulfing, Stochastic 5,3,3, dan **momentum** (candle impuls menembus level)
+4. Kondisi pasar (sesi London/New York, volatilitas) dan R:R
+5. Berita besar USD: skor turun sampai 10 poin menjelang rilis (60 menit sebelum, pulih 30 menit sesudah)
 
-plus Stochastic 5,3,3 dan filter tren 15m.
+Tidak lagi memakai perbandingan DXY/dolar. Sinyal yang melawan struktur H1 dibatasi skornya agar tidak lolos notifikasi.
 
 ## Unduh
 
@@ -19,4 +21,4 @@ plus Stochastic 5,3,3 dan filter tren 15m.
 3. Tekan **Cek sekarang** untuk analisa, atau **Mulai memantau** agar notifikasi masuk otomatis tiap 5 menit.
 
 ## Penting
-Sinyal adalah hasil aturan analisa otomatis — **bukan jaminan profit dan bukan saran keuangan**. Selalu pasang stop loss, gunakan lot kecil, dan cek ulang chart sebelum entry. Data order book diambil dari halaman publik FastBull dan bisa berhenti bekerja sewaktu-waktu.
+Sinyal adalah hasil aturan analisa otomatis — **bukan jaminan profit dan bukan saran keuangan**. Selalu pasang stop loss, gunakan lot kecil, dan cek ulang chart sebelum entry. Order book FastBull hanya info tampilan (opsional) dan tidak masuk skor.

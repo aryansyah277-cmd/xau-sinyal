@@ -7,7 +7,7 @@ import com.ary.xausinyal.engine.StructureAnalyzer;
 
 import java.util.Locale;
 
-/** Jawaban tombol "Cek sekarang" — ringkas, berbasis struktur pasar (80% teknikal / 20% fundamental). */
+/** Jawaban tombol "Cek sekarang" — ringkas, berbasis struktur pasar (90% teknikal / 10% berita). */
 public class ChatBot {
 
     public static String reply(Context ctx, String msg) {
@@ -33,10 +33,11 @@ public class ChatBot {
         b.append("\n");
         b.append(String.format(Locale.US, "• Stoch 5m %.0f%s\n", r.stochK,
                 r.stochK < 20 ? " (jenuh jual)" : r.stochK > 80 ? " (jenuh beli)" : ""));
-        b.append("• Dolar H1 ").append(r.dollarDir > 0 ? "menguat" : r.dollarDir < 0 ? "melemah" : "netral").append(" (bobot 10%)\n\n");
+        if (r.newsNear) b.append("• 📰 ").append(r.newsNote).append(" (efek ").append(10 - r.newsPoints).append("/10 poin)\n");
+        b.append("\n");
 
-        if (r.newsBlock) {
-            b.append("⛔ JEDA BERITA BESAR. Jangan buka posisi sampai 30 menit setelah rilis, lalu tunggu candle 15m pertama selesai.");
+        if (r.stale) {
+            b.append("⏸ Pasar tutup / data harga tidak update ").append(r.dataAgeMin).append(" menit. Belum ada analisa entry.");
             return b.toString();
         }
 
@@ -46,12 +47,11 @@ public class ChatBot {
             else if (s.score >= minScore && (best == null || s.score > best.score)) best = s;
         }
         if (best != null) {
-            b.append("✅ BISA ").append(best.side).append(" sekarang\n")
+            b.append("✅ ").append("MOMENTUM".equals(best.kind) ? "MOMENTUM " : "BISA ").append(best.side).append(" sekarang\n")
                     .append("Entry ").append(f(best.entry)).append(" | SL ").append(f(best.sl))
                     .append(" | TP1 ").append(f(best.tp1)).append(" | TP2 ").append(f(best.tp2))
                     .append("\nSkor ").append(best.score).append("/100, R:R 1:").append(best.rr)
-                    .append(String.format(Locale.US, "\nTeknikal %d/80 • Fundamental %d/20",
-                            best.sStructure + best.sLevel + best.sTrigger + best.sRisk, best.sNews + best.sDollar));
+                    .append(String.format(Locale.US, "\nTeknikal %d/90 • Berita %d/10", best.technical(), best.sNews));
             int k = 0;
             for (String why : best.reasons) { if (k++ >= 5) break; b.append("\n• ").append(why); }
             b.append(String.format(Locale.US, "\n\nRisiko 0,01 lot kalau kena SL: ±$%.0f", Math.abs(best.entry - best.sl)));
