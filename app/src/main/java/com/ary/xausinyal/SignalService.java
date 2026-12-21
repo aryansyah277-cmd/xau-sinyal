@@ -25,7 +25,7 @@ public class SignalService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Runner.ensureChannels(this);
-        Notification n = status("Memantau XAUUSD setiap 5 menit…");
+        Notification n = status("Memantau XAUUSD setiap 5 menit…", "Memantau XAUUSD setiap 5 menit…");
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         else startForeground(NOTIF_ID, n);
         if (!running) {
@@ -47,10 +47,10 @@ public class SignalService extends Service {
             String s;
             try { s = Runner.runOnce(SignalService.this, true, false); }
             catch (Exception e) { s = "Error: " + e.getMessage(); }
-            String first = s.split("\n").length > 1 ? s.split("\n")[1] : s;
+            String first = Runner.lastResult != null ? Runner.statusLine() : (s.split("\n").length > 1 ? s.split("\n")[1] : s);
             try {
                 android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-                nm.notify(NOTIF_ID, status(first));
+                nm.notify(NOTIF_ID, status(first, Runner.lastResult != null ? Runner.statusDetail() : first));
             } catch (Exception ignored) { }
             // jadwal berikutnya: 20 detik setelah candle 5m berikutnya selesai
             long now = System.currentTimeMillis();
@@ -59,13 +59,14 @@ public class SignalService extends Service {
         }
     };
 
-    Notification status(String text) {
+    Notification status(String text, String detail) {
         Intent open = new Intent(this, MainActivity.class);
         PendingIntent pi = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, Runner.CH_SERVICE) : new Notification.Builder(this);
         return b.setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle("XAU Sinyal by Aryansyah aktif")
                 .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(detail))
                 .setOngoing(true)
                 .setContentIntent(pi)
                 .build();

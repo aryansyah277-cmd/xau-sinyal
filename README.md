@@ -6,7 +6,7 @@ Aplikasi Android pemberi notifikasi peluang entry **XAUUSD** (emas), **90% anali
 1. Struktur pasar H4/H1 (HH/HL, LH/LL, break of structure) + EMA 20/50 H1
 2. Level kunci: swing H1/H4 teruji, high/low kemarin, angka bulat 50/100
 3. Trigger M5: pinbar, engulfing, Stochastic 5,3,3, dan **momentum** (candle impuls menembus level)
-4. Kondisi pasar (sesi London/New York, volatilitas) dan R:R
+4. Kondisi pasar (sesi London/New York, volatilitas). SL ketat (1-3x ATR M5), TP1 selalu R:R 1:2, TP2 1:3
 5. Berita besar USD: skor turun sampai 10 poin menjelang rilis (60 menit sebelum, pulih 30 menit sesudah)
 
 Tidak lagi memakai perbandingan DXY/dolar. Sinyal yang melawan struktur H1 dibatasi skornya agar tidak lolos notifikasi.

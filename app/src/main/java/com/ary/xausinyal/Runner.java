@@ -140,6 +140,7 @@ public class Runner {
         b.setSmallIcon(R.drawable.ic_notif)
                 .setContentTitle(("BUY".equals(s.side) ? "🟢 " : "🔴 ") + s.title())
                 .setContentText(s.body().split("\n")[0])
+                .setSubText(s.srShort().isEmpty() ? null : s.srShort())
                 .setStyle(new android.app.Notification.BigTextStyle().bigText(s.body()))
                 .setAutoCancel(true)
                 .setContentIntent(pi);
@@ -186,6 +187,18 @@ public class Runner {
         long[] r = new long[out.size()];
         for (int i = 0; i < r.length; i++) r[i] = out.get(i);
         return r;
+    }
+
+    /** Teks notifikasi status pemantauan: harga + resisten & support terdekat. */
+    public static String statusLine() {
+        StructureAnalyzer.Result r = lastResult;
+        return r == null || r.price <= 0 ? "Memantau XAUUSD…" : r.shortLine();
+    }
+
+    public static String statusDetail() {
+        StructureAnalyzer.Result r = lastResult;
+        if (r == null || r.price <= 0) return "Memantau XAUUSD setiap 5 menit…";
+        return r.shortLine() + "\n" + r.structLine();
     }
 
     static double parse(String s, double d) {

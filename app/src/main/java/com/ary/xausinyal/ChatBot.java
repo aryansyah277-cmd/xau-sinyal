@@ -28,9 +28,9 @@ public class ChatBot {
         b.append("• Emas ").append(String.format(Locale.US, "%.2f", r.price)).append("\n");
         b.append("• Struktur H4: ").append(StructureAnalyzer.Result.trendName(r.trendH4)).append("\n");
         b.append("• Struktur H1: ").append(StructureAnalyzer.Result.trendName(r.trendH1)).append("\n");
-        if (r.resistance != null) b.append("• Resisten ").append(f(r.resistance.price));
-        if (r.support != null) b.append(" | Support ").append(f(r.support.price));
-        b.append("\n");
+        b.append("• Struktur M5: ").append(StructureAnalyzer.Result.trendName(r.trendM5)).append("\n");
+        b.append("• Resisten terdekat ").append(r.resistance != null ? f(r.resistance.price) : "-").append("\n");
+        b.append("• Support terdekat ").append(r.support != null ? f(r.support.price) : "-").append("\n");
         b.append(String.format(Locale.US, "• Stoch 5m %.0f%s\n", r.stochK,
                 r.stochK < 20 ? " (jenuh jual)" : r.stochK > 80 ? " (jenuh beli)" : ""));
         if (r.newsNear) b.append("• 📰 ").append(r.newsNote).append(" (efek ").append(10 - r.newsPoints).append("/10 poin)\n");
@@ -57,7 +57,7 @@ public class ChatBot {
             b.append(String.format(Locale.US, "\n\nRisiko 0,01 lot kalau kena SL: ±$%.0f", Math.abs(best.entry - best.sl)));
         } else if (siap != null) {
             b.append("⏳ SIAP-SIAP ").append(siap.side).append(" di sekitar ").append(f(siap.entry)).append("\n")
-                    .append("SL ").append(f(siap.sl)).append(" | TP ").append(f(siap.tp1)).append("\n");
+                    .append("SL ").append(f(siap.sl)).append(" | TP ").append(f(siap.tp1)).append(" (R:R 1:2)\n");
             for (String why : siap.reasons) b.append("• ").append(why).append("\n");
         } else {
             b.append("⏸ JANGAN ENTRY DULU.\n");
